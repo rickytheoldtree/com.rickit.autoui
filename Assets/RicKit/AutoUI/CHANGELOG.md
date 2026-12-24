@@ -1,4 +1,11 @@
 # Changelog
+## [0.8.0] - 2026-12-24
+### Added
+- Import plans can replace a project file (`replace`): the new pixels are written into the existing PNG, keeping its GUID, import settings and nine-slice. A texture size limit chosen for the smaller old image is raised so the new one is not scaled down. Replaced files are registered as the project's own and are never pruned or renamed.
+- A reused sprite may have another size or transparent margin than the exported one; the generated prefab places it over the same area and slices it when the plan says so.
+### Changed
+- Accepts plan version 2, which the command-line tool writes for plans that use either feature. Older packages refuse such plans.
+
 ## [0.7.0] - 2026-11-04
 ### Changed
 - When a plan adopts a manifest written for another package of the same page, files carried over as unused lose their old node IDs, which name layers of the old design.

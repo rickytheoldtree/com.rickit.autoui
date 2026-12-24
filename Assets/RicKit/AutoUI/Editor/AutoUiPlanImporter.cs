@@ -62,7 +62,7 @@ namespace AutoUI.Editor
             planPath = Path.GetFullPath(planPath);
             var plan = JObject.Parse(File.ReadAllText(planPath));
             var project = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
-            Require(plan.Value<int>("schemaVersion") == 1, "不支持的导入计划版本。");
+            Require(plan.Value<int>("schemaVersion") is 1 or 2, "不支持的导入计划版本，请更新 com.rickit.autoui。");
             Require(SamePath(plan.Value<string>("project"), project), "该计划属于另一个 Unity 项目。");
             Require(plan["summary"].Value<int>("errors") == 0, "计划包含错误，请先处理 import-plan.html 中的错误并重新生成计划。");
             var package = plan.Value<string>("package");
@@ -98,12 +98,12 @@ namespace AutoUI.Editor
             {
                 var action = asset.Value<string>("action");
                 var path = asset.Value<string>("path");
-                if (action == "create" || action == "update")
+                if (action == "create" || action == "update" || action == "replace")
                 {
                     AutoUiImporter.EnsureFolder(Path.GetDirectoryName(path).Replace('\\', '/'));
                     File.WriteAllBytes(path, File.ReadAllBytes(AutoUiImporter.ResolveAsset(package, asset.Value<string>("source"))));
                     AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
-                    Configure((TextureImporter)AssetImporter.GetAtPath(path), asset, settings, action == "create");
+                    Configure((TextureImporter)AssetImporter.GetAtPath(path), asset, settings);
                 }
                 var renameTo = asset.Value<string>("renameTo");
                 if (!string.IsNullOrEmpty(renameTo))
@@ -116,10 +116,23 @@ namespace AutoUI.Editor
                 var baseSprite = AssetDatabase.LoadAssetAtPath<Sprite>(path);
                 Require(baseSprite != null, "无法加载 Sprite：" + path);
                 foreach (var nodeId in asset["nodeIds"].Values<string>())
-                    sprites[nodeId] = SpriteFor(baseSprite, asset["borders"][nodeId].Values<float>().ToArray(), variantFolder, registered);
+                {
+                    var border = asset["borders"][nodeId].Values<float>().ToArray();
+                    sprites[nodeId] = SpriteFor(baseSprite, border, variantFolder, registered);
+                    // A reused sprite of another size has its own nine-slice, and its own margins around the picture.
+                    if (!(asset["rects"]?[nodeId] is JObject rect)) continue;
+                    var node = layout.nodes.First(x => x.id == nodeId);
+                    node.border = border;
+                    node.rect = rect.ToObject<LayoutRect>();
+                }
                 if (action != "reuse")
-                    registered.Add(new JObject { ["path"] = path, ["guid"] = AssetDatabase.AssetPathToGUID(path),
-                        ["contentSha256"] = asset["contentSha256"], ["nodeIds"] = asset["nodeIds"] });
+                {
+                    var entry = new JObject { ["path"] = path, ["guid"] = AssetDatabase.AssetPathToGUID(path),
+                        ["contentSha256"] = asset["contentSha256"], ["nodeIds"] = asset["nodeIds"] };
+                    // The file was the project's before this page replaced its pixels; plans never delete or rename it.
+                    if (asset.Value<bool?>("replaced") == true) entry["replaced"] = true;
+                    registered.Add(entry);
+                }
             }
             var previousManifest = File.Exists(manifestPath) ? JObject.Parse(File.ReadAllText(manifestPath)) : new JObject();
             var nodePaths = new Dictionary<string, string>();
@@ -177,6 +190,7 @@ namespace AutoUI.Editor
                     Require(string.IsNullOrEmpty(target) || !File.Exists(target), "重命名目标已有文件，请重新生成计划：" + target);
                     goto case "update";
                 case "update":
+                case "replace":
                 case "reuse":
                     Require(File.Exists(path) && FileHash(path) == asset.Value<string>("projectFileSha256"), "项目素材在生成计划后已变化：" + path);
                     var guid = asset.Value<string>("guid");
@@ -187,10 +201,12 @@ namespace AutoUI.Editor
             }
         }
 
-        private static void Configure(TextureImporter importer, JObject asset, JObject settings, bool created)
+        private static void Configure(TextureImporter importer, JObject asset, JObject settings)
         {
-            // An updated file keeps the import settings project tools have applied since, such as platform compression.
-            if (created)
+            // An updated or replaced file keeps the import settings project tools have applied, such as platform compression.
+            var action = asset.Value<string>("action");
+            if (action != "create") RaiseSizeLimits(importer, asset);
+            if (action == "create")
             {
                 importer.textureType = TextureImporterType.Sprite;
                 importer.spriteImportMode = SpriteImportMode.Single;
@@ -210,9 +226,33 @@ namespace AutoUI.Editor
                 textureSettings.spriteMeshType = SpriteMeshType.FullRect;
                 importer.SetTextureSettings(textureSettings);
             }
-            var border = asset["importBorder"]?.Type == JTokenType.Array ? asset["importBorder"].Values<float>().ToArray() : new float[4];
-            importer.spriteBorder = new Vector4(border[0], border[3], border[2], border[1]);
+            var hasBorder = asset["importBorder"]?.Type == JTokenType.Array;
+            // A replaced file keeps the project's nine-slice unless the page config sets one.
+            if (hasBorder || action != "replace")
+            {
+                var border = hasBorder ? asset["importBorder"].Values<float>().ToArray() : new float[4];
+                importer.spriteBorder = new Vector4(border[0], border[3], border[2], border[1]);
+            }
             importer.SaveAndReimport();
+        }
+
+        // A larger image must not be scaled down by a limit that was chosen for the smaller one. A limit the old image
+        // already exceeded was a deliberate reduction and stays.
+        private static void RaiseSizeLimits(TextureImporter importer, JObject asset)
+        {
+            if (asset["previousSize"]?.Type != JTokenType.Array) return;
+            var before = asset["previousSize"].Values<int>().Max();
+            var now = Mathf.Max(asset.Value<int>("width"), asset.Value<int>("height"));
+            bool TooSmall(int limit) => before <= limit && now > limit;
+            var wanted = Mathf.Clamp(Mathf.NextPowerOfTwo(now), 32, 16384);
+            if (TooSmall(importer.maxTextureSize)) importer.maxTextureSize = wanted;
+            foreach (var platform in new[] { "Standalone", "Android", "iPhone", "WebGL" })
+            {
+                var settings = importer.GetPlatformTextureSettings(platform);
+                if (!settings.overridden || !TooSmall(settings.maxTextureSize)) continue;
+                settings.maxTextureSize = wanted;
+                importer.SetPlatformTextureSettings(settings);
+            }
         }
 
         // A node whose nine-slice differs from the texture's own gets a Sprite asset sharing the same texture.

@@ -25,7 +25,7 @@ Use the same version as the `AutoUI.exe` that writes the plans.
 
 | Entry | Use |
 | --- | --- |
-| `AutoUI.Editor.AutoUiPlanImporter.ApplyFromCommandLine -autoUiPlan <plan> [-autoUiAcceptReview]` | Apply an `import-plan.json`: re-check every input hash, write/reuse/rename/delete sprites, build or update the visual prefab, update the page manifest, run the profile's post-import tools and validators, write `<plan>.result.json` |
+| `AutoUI.Editor.AutoUiPlanImporter.ApplyFromCommandLine -autoUiPlan <plan> [-autoUiAcceptReview]` | Apply an `import-plan.json`: re-check every input hash, write/replace/reuse/rename/delete sprites, build or update the visual prefab, update the page manifest, run the profile's post-import tools and validators, write `<plan>.result.json` |
 | Menu **Tools → Auto UI → 执行导入计划…** | Same, from an open editor |
 | `AutoUI.Editor.AutoUiPrefabDump.DumpFromCommandLine -autoUiPrefab <a;b> -autoUiOut <json or dir> [-autoUiCanvas WxH]` | Export an existing prefab as data: hierarchy, canvas-space rects, anchors and sizes, layout settings, images, texts, nested prefabs, script references |
 | `AutoUI.Editor.AutoUiPreview.RenderFromCommandLine -autoUiPrefab <prefab> -autoUiOut <png> [-autoUiCanvas WxH]` | Render a UI prefab on an opaque backdrop for comparison with the design |
